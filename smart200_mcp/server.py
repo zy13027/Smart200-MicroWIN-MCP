@@ -3,7 +3,7 @@
 三层能力，各自的可靠度不同，工具描述里都如实标注：
   离线工程解析  V2 .smart 完全可用；V3 .smartV3 加密，不支持
   在线通讯      snap7，代码完备但【未经真机验证】
-  UI 自动化     读项目树已实测；编译未实测
+  UI 自动化     读项目树已实测；编译需确认
 """
 
 import glob
@@ -25,13 +25,20 @@ def smart_doctor() -> dict:
     检查引擎 DLL、注入器、MicroWIN 安装位置、空白模板是否都就位。
     """
     missing = paths.check()
+    try:
+        exe = paths.mwsmart()
+    except paths.PathError:
+        exe = None
+    template = paths.blank_template()
     return {
         "ok": not missing,
         "仓库根": paths.ROOT,
         "引擎DLL": paths.DLL,
         "注入器": paths.INJECTOR,
-        "MicroWIN": (paths.mwsmart() if not missing else "未找到"),
-        "空白模板": paths.blank_template() or "未找到（新建工程会失败，可传 project_path 绕开）",
+        "MicroWIN": exe or "未找到",
+        "MicroWIN版本": paths.file_version(exe) if exe else None,
+        "空白模板": template or "未找到（新建工程会失败，可传 project_path 绕开）",
+        "模板版本": container.probe(template)["version"] if template and os.path.isfile(template) else None,
         "脚本超时秒": engine.SCRIPT_TIMEOUT,
         "问题": missing,
     }
@@ -150,7 +157,7 @@ def smart_ui_output() -> dict:
 
 @mcp.tool()
 def smart_ui_compile(confirm: bool = False) -> dict:
-    """点击 Ribbon【编译】。⚠ 会操作你正在用的界面，需 confirm=True；且尚未实测。"""
+    """调用 Ribbon【编译】，需 confirm=True。请用 smart_ui_output 回读结果。"""
     return ui.compile_project(confirm=confirm)
 
 

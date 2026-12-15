@@ -135,11 +135,20 @@ def _wait_done(timeout=None):
         % (timeout, chr(10) + log[-800:] if log else "(空)"))
 
 
-def launch_instance(project_path, timeout=90):
+def require_native():
+    exe = paths.mwsmart()
+    issue = paths.native_issue(exe)
+    if issue:
+        raise EngineError(issue)
+    return exe
+
+
+def launch_instance(project_path, timeout=90, *, ui_only=False):
     """启动【独立】实例载入工程，等到工程真的载入后返回 PID。"""
     if not os.path.exists(project_path):
         raise EngineError(f"工程不存在：{project_path}")
-    p = subprocess.Popen([paths.mwsmart(), project_path])
+    exe = paths.mwsmart() if ui_only else require_native()
+    p = subprocess.Popen([exe, project_path])
     _OWN_PIDS.add(p.pid)
     try:
         wait_ready(p.pid, project_path, timeout=timeout)
@@ -150,6 +159,8 @@ def launch_instance(project_path, timeout=90):
         if died:
             raise EngineError(f"实例启动后立即退出：{project_path}")
         raise
+    if ui_only:
+        _OWN_PIDS.discard(p.pid)
     return p.pid
 
 
@@ -242,6 +253,7 @@ def _run_on_project(project_path, commands, keep_open=False):
 
 def export_blocks(project_path, names_to_paths):
     """从工程导出若干块为 AWL。names_to_paths = {块名: 输出路径}。返回 {路径: 是否成功}。"""
+    require_native()
     for p in names_to_paths.values():
         if os.path.exists(p):
             os.remove(p)
@@ -252,6 +264,7 @@ def export_blocks(project_path, names_to_paths):
 
 def compile_and_export(project_path, names_to_paths):
     """编译工程 + 导出若干块（一次注入）。返回 (编译成功, {路径:是否导出}, 日志)。"""
+    require_native()
     for p in names_to_paths.values():
         if os.path.exists(p):
             os.remove(p)

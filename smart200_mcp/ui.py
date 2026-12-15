@@ -6,11 +6,7 @@
   3. 编译等会改变软件状态的动作，必须调用方显式 confirm=True。
   4. 找不到控件就抛异常，绝不 catch 后静默返回空 —— 那会把失败伪装成成功。
 
-实测状态（本机 V3.2.0 中文界面，2026-08-20）：
-  read_project_tree  已实测通过（读出 CPU ST32 与全部 POU）
-  compile_project    未实测 —— 用户当时正在该工程上作业，不便触发；代码按实测到的
-                     控件名 Button:"编译" 编写，首次使用请在无关紧要的工程上先验。
-本层依赖界面语言为简体中文；换语言或换版本控件名会变，需重新探查。
+V3.3 英文界面已用空白工程副本验证项目树、编译和输出窗口。
 """
 
 import re
@@ -27,42 +23,35 @@ class UiError(Exception):
 
 def find_app():
     """返回已打开的 MicroWIN 主窗口。没有则抛异常（不代劳启动）。"""
+    matches = []
     for w in Desktop(backend="uia").windows():
         try:
             if w.element_info.class_name == APP_CLASS:
-                return w
+                matches.append(w)
         except Exception:
             continue
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise UiError("检测到多个 MicroWIN 窗口，无法确定目标工程。")
     raise UiError("未找到已运行的 STEP 7-Micro/WIN SMART。请先手动打开软件和工程；"
                   "本工具不会替你启动或打开工程，以免顶掉你正在编辑的内容。")
-
-
-def _walk(el, want, depth=0, max_depth=7, out=None):
-    if out is None:
-        out = []
-    if depth > max_depth:
-        return out
-    try:
-        kids = el.children()
-    except Exception:
-        return out
-    for k in kids:
-        try:
-            ctype = k.element_info.control_type
-            text = (k.window_text() or "").strip()
-        except Exception:
-            continue
-        if text and ctype in want:
-            out.append((ctype, text))
-        _walk(k, want, depth + 1, max_depth, out)
-    return out
 
 
 def read_project_tree():
     """只读读取当前工程：文件名、CPU 型号、POU 列表。已实测。"""
     app = find_app()
     title = app.window_text()
-    items = [t for c, t in _walk(app, {"TreeItem"})]
+    nodes = app.descendants(control_type="TreeItem")
+    items = [node.window_text().strip() for node in nodes]
+    for node, text in zip(nodes, items):
+        if text in ("Program Block", "程序块") and node.get_expand_state() == 0:
+            node.expand()
+            try:
+                items = [item.window_text().strip() for item in app.descendants(control_type="TreeItem")]
+            finally:
+                node.collapse()
+            break
     cpu = next((t for t in items if t.startswith("CPU ")), None)
     pous = []
     for t in items:
@@ -81,27 +70,22 @@ def read_project_tree():
 def read_output_window():
     """读输出窗口文本（编译结果/错误列表）。只读。"""
     app = find_app()
-    texts = [t for c, t in _walk(app, {"Text", "Edit", "ListItem"})]
-    return {"lines": texts}
+    for pane in app.descendants(control_type="Pane"):
+        if pane.window_text() in ("Output Window", "输出窗口"):
+            return {"lines": [item.window_text() for item in pane.descendants(control_type="ListItem")]}
+    raise UiError("未找到输出窗口，请先在 MicroWIN 中显示该窗口。")
 
 
 def compile_project(confirm=False):
-    """点击 Ribbon 的【编译】并回读输出窗口。
-
-    ⚠ 未实测。会改变软件状态（生成编译结果、可能弹错误列表），故要求 confirm=True。
-    """
+    """调用 Ribbon 的编译按钮，结果需从输出窗口回读。"""
     if not confirm:
-        raise UiError("compile_project 会操作你正在使用的软件界面，需显式传 confirm=True。"
-                      "另注意：本函数尚未在真实界面上实测过。")
+        raise UiError("编译会操作当前工程，需显式传 confirm=True。")
     app = find_app()
-    for ctype, text in _walk(app, {"Button"}):
-        if text == "编译":
-            break
-    else:
-        raise UiError("Ribbon 上未找到【编译】按钮 —— 可能界面语言不是简体中文，"
-                      "或当前 Ribbon 选项卡未展开到含该按钮的页。")
-    btn = app.child_window(title="编译", control_type="Button")
-    btn.wait("enabled", timeout=10)
-    btn.click_input()
-    return {"clicked": "编译", "note": "请用 read_output_window() 回读结果",
-            "verified": False}
+    buttons = [b for b in app.descendants(control_type="Button")
+               if b.window_text() in ("Compile", "编译") and b.is_enabled()]
+    if len(buttons) != 1:
+        raise UiError("无法确定唯一可用的编译按钮，请检查 Ribbon 选项卡。")
+    button = buttons[0]
+    label = button.window_text()
+    button.invoke()
+    return {"clicked": label, "note": "请用 smart_ui_output 回读结果", "verified": False}

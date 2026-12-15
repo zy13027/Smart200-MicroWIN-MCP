@@ -41,6 +41,26 @@ def _from_env_or_cfg(env_name, cfg_key):
 
 def _scan_install():
     """找 MicroWIN SMART 的安装目录（含 MWSmartV3.exe）。"""
+    # 安装盘可能与系统盘不同。注册表里同一路径的 DisplayVersion 也可能过期。
+    if os.name == "nt":
+        import winreg
+        key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+        for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_READ | view) as root:
+                    for i in range(winreg.QueryInfoKey(root)[0]):
+                        try:
+                            with winreg.OpenKey(root, winreg.EnumKey(root, i)) as sub:
+                                name = winreg.QueryValueEx(sub, "DisplayName")[0]
+                                if name.startswith("STEP 7-Micro/WIN SMART V3"):
+                                    folder = winreg.QueryValueEx(sub, "InstallLocation")[0]
+                                    exe = os.path.join(folder, "MWSmartV3.exe")
+                                    if folder and os.path.isfile(exe):
+                                        return exe
+                        except OSError:
+                            continue
+            except OSError:
+                continue
     pats = []
     for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
         if base:
@@ -88,6 +108,30 @@ def blank_template():
     return None
 
 
+def file_version(exe):
+    # V3.3 的数值版本为 303.1.0.0，界面版本取字符串资源。
+    try:
+        import win32api
+    except ImportError:
+        return None
+    try:
+        for lang, page in win32api.GetFileVersionInfo(exe, r"\VarFileInfo\Translation"):
+            key = rf"\StringFileInfo\{lang:04x}{page:04x}\FileVersion"
+            value = win32api.GetFileVersionInfo(exe, key)
+            if value:
+                return value.split("_")[0]
+    except (win32api.error, OSError):
+        pass
+    return None
+
+
+def native_issue(exe):
+    version = file_version(exe)
+    if not version or not version.startswith("V03.02."):
+        return f"当前版本 {version or '未知'}，原生引擎仅适用于 V3.2。请使用 UI 或离线工具。"
+    return None
+
+
 def check(require_injector=True):
     """开工前自检：缺什么一次说清，别等注入到一半才炸。"""
     missing = []
@@ -96,7 +140,9 @@ def check(require_injector=True):
     if require_injector and not os.path.exists(INJECTOR):
         missing.append("注入器不存在：%s\n     → 在 native/injector 下 dotnet publish -c Release -r win-x86" % INJECTOR)
     try:
-        mwsmart()
+        issue = native_issue(mwsmart())
+        if issue:
+            missing.append(issue)
     except PathError as e:
         missing.append(str(e))
     return missing

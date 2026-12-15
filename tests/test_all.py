@@ -2,14 +2,14 @@
 """回归测试。含必错哨兵：哨兵若通过 = 测试本身坏了。"""
 import glob, os, random, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from smart200_mcp import container, project, strings, online, localcfg
+from smart200_mcp import container, project, strings, online, localcfg, paths
 
 # 真实工程样本是客户内容，不入库；路径与真值放本机 .smart200_local.json
 _CFG = localcfg.load()
 
 SAMPLES = (sorted(glob.glob(_CFG["samples_glob"], recursive=True))
            if _CFG.get("samples_glob") else [])
-V3_SAMPLE = r"D:\smart200\template.smartV3"
+V3_SAMPLE = paths.blank_template()
 fails = []
 
 def check(name, cond, detail=""):
@@ -29,10 +29,13 @@ for p in SAMPLES:
         check(f"解包 {os.path.basename(p)[:20]}", False, str(e))
 
 print("=== 2. 哨兵：V3 必须被拒绝（若通过说明加密判定失效）===")
-try:
-    container.load(V3_SAMPLE); check("V3 被正确拒绝", False, "竟然解包成功了")
-except container.UnsupportedProject:
-    check("V3 被正确拒绝", True)
+if V3_SAMPLE and V3_SAMPLE.lower().endswith(".smartv3"):
+    try:
+        container.load(V3_SAMPLE); check("V3 被正确拒绝", False, "竟然解包成功了")
+    except container.UnsupportedProject:
+        check("V3 被正确拒绝", True)
+else:
+    print("  SKIP  未找到 V3 模板")
 
 print("=== 3. 哨兵：损坏文件必须抛异常，不得静默返回空 ===")
 bad = os.path.join(os.environ.get("TEMP", "."), "_broken.smart")
@@ -45,12 +48,15 @@ finally:
     os.remove(bad)
 
 print("=== 4. 字符串提取信噪比 ===")
-pr = container.load(SAMPLES[0])
-real = strings.texts(pr.data)
-random.seed(1)
-noise = strings.texts(bytes(random.randrange(256) for _ in range(len(pr.data))))
-check("真实工程提取充分", len(real) > 100, f"{len(real)} 条")
-check("随机噪声几乎提不出", len(noise) < len(real) / 10, f"噪声 {len(noise)} vs 真实 {len(real)}")
+if SAMPLES:
+    pr = container.load(SAMPLES[0])
+    real = strings.texts(pr.data)
+    random.seed(1)
+    noise = strings.texts(bytes(random.randrange(256) for _ in range(len(pr.data))))
+    check("真实工程提取充分", len(real) > 100, f"{len(real)} 条")
+    check("随机噪声几乎提不出", len(noise) < len(real) / 10, f"噪声 {len(noise)} vs 真实 {len(real)}")
+else:
+    print("  SKIP  未配置 V2 样本，跳过字符串提取测试")
 
 print("=== 5. 分析层（用 UIA 交叉验证过的真值）===")
 p = _CFG.get("truth_project", "")

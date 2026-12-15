@@ -299,6 +299,7 @@ def deploy(awl_files, project_path=None, template=None, open_after=False,
         return report
 
     # ---- 准备工程 ----
+    engine.require_native()
     src = _pick_template(template)
     if project_path is None:
         # 扩展名跟模板走：.smartV3 存成 .smart 会让软件认错格式
@@ -598,6 +599,7 @@ def export_all_blocks(project_path, out_dir, encoding="utf-8"):
     if not os.path.exists(project_path):
         raise FlowError("工程不存在：" + project_path)
     out_dir = os.path.abspath(out_dir)
+    engine.require_native()
     os.makedirs(out_dir, exist_ok=True)
 
     tmpdir = tempfile.mkdtemp(prefix="smart200_exp_")
@@ -781,7 +783,7 @@ def project_overview(project_path):
 
 def open_project(project_path, foreground=True):
     """打开工程给人看（从磁盘加载，项目树才会正确显示新导入的块）。"""
-    pid = engine.launch_instance(project_path)
+    pid = engine.launch_instance(project_path, ui_only=True)
     if foreground:
         try:
             import ctypes
@@ -825,6 +827,7 @@ def set_symbols(project_path, symbols):
     project_path = os.path.abspath(project_path)
     if not os.path.exists(project_path):
         raise FlowError("工程不存在：" + project_path)
+    engine.require_native()
     backup = backup_project(project_path)      # 改工程之前先留退路
     stem, ext = os.path.splitext(project_path)
     tmp = stem + "_saveas_tmp" + ext
