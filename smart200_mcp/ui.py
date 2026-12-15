@@ -9,8 +9,11 @@
 V3.3 英文界面已用空白工程副本验证项目树、编译和输出窗口。
 """
 
+from functools import wraps
 import re
+import threading
 
+import win32gui
 from pywinauto import Desktop
 
 APP_CLASS = "SmartApp"
@@ -21,23 +24,45 @@ class UiError(Exception):
     pass
 
 
+_ui_lock = threading.Lock()
+
+
+def serialized(fn):
+    """项目树选择、菜单、输出窗口由同一个实例共享。"""
+    @wraps(fn)
+    def run(*args, **kwargs):
+        if not _ui_lock.acquire(blocking=False):
+            raise UiError("另一个 Micro/WIN 界面操作尚未完成。")
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _ui_lock.release()
+    return run
+
+
+def window(handle, backend="uia"):
+    spec = Desktop(backend=backend).window(handle=handle, visible_only=False)
+    # pywinauto 1.0 将 wrapper_object 改名为 find。
+    return spec.find() if hasattr(type(spec), "find") else spec.wrapper_object()
+
+
 def find_app():
     """返回已打开的 MicroWIN 主窗口。没有则抛异常（不代劳启动）。"""
     matches = []
-    for w in Desktop(backend="uia").windows():
-        try:
-            if w.element_info.class_name == APP_CLASS:
-                matches.append(w)
-        except Exception:
-            continue
+    def visit(w, _):
+        if win32gui.IsWindowVisible(w) and win32gui.GetClassName(w) == APP_CLASS:
+            matches.append(w)
+        return True
+    win32gui.EnumWindows(visit, None)
     if len(matches) == 1:
-        return matches[0]
+        return window(matches[0])
     if matches:
         raise UiError("检测到多个 MicroWIN 窗口，无法确定目标工程。")
     raise UiError("未找到已运行的 STEP 7-Micro/WIN SMART。请先手动打开软件和工程；"
                   "本工具不会替你启动或打开工程，以免顶掉你正在编辑的内容。")
 
 
+@serialized
 def read_project_tree():
     """只读读取当前工程：文件名、CPU 型号、POU 列表。已实测。"""
     app = find_app()
@@ -67,15 +92,33 @@ def read_project_tree():
     }
 
 
-def read_output_window():
-    """读输出窗口文本（编译结果/错误列表）。只读。"""
-    app = find_app()
+def children(hwnd):
+    handles = []
+    win32gui.EnumChildWindows(hwnd, lambda w, _: handles.append(w) or True, None)
+    return handles
+
+
+def output_lines(app):
+    # V3.3 导入结束后可能自动切换到局部变量表。直接读取输出窗口的列表，
+    # 避免把别的选项卡或文件对话框的 ListItem 当作编译结果。
+    boxes = {child for pane in children(app.element_info.handle)
+             if win32gui.GetWindowText(pane) in ("Output Window", "输出窗口")
+             for child in children(pane) if win32gui.GetClassName(child) == "ListBox"}
+    if len(boxes) == 1:
+        return window(boxes.pop(), "win32").item_texts()
     for pane in app.descendants(control_type="Pane"):
         if pane.window_text() in ("Output Window", "输出窗口"):
-            return {"lines": [item.window_text() for item in pane.descendants(control_type="ListItem")]}
+            return [item.window_text() for item in pane.descendants(control_type="ListItem")]
     raise UiError("未找到输出窗口，请先在 MicroWIN 中显示该窗口。")
 
 
+@serialized
+def read_output_window():
+    """读输出窗口文本（编译结果/错误列表）。只读。"""
+    return {"lines": output_lines(find_app())}
+
+
+@serialized
 def compile_project(confirm=False):
     """调用 Ribbon 的编译按钮，结果需从输出窗口回读。"""
     if not confirm:

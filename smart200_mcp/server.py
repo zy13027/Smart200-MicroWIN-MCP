@@ -3,7 +3,7 @@
 三层能力，各自的可靠度不同，工具描述里都如实标注：
   离线工程解析  V2 .smart 完全可用；V3 .smartV3 加密，不支持
   在线通讯      snap7，代码完备但【未经真机验证】
-  UI 自动化     读项目树已实测；编译需确认
+  UI 自动化     读项目树、编译、导入导出 AWL 和工程另存为
 """
 
 import glob
@@ -12,8 +12,9 @@ import shutil
 import tempfile
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
-from . import container, online, project, ui, awl, engine, paths, stlcheck, autoflow
+from . import container, online, project, ui, ui_files, awl, engine, paths, stlcheck, autoflow
 
 mcp = MCPServer("smart200", version="0.3.0")
 
@@ -22,7 +23,7 @@ mcp = MCPServer("smart200", version="0.3.0")
 def smart_doctor() -> dict:
     """环境自检：一次说清缺什么、怎么补。装好之后先跑这个。
 
-    检查引擎 DLL、注入器、MicroWIN 安装位置、空白模板是否都就位。
+    ok 表示旧版原生引擎的检查结果。V3.3 请查看 ui_file_build_supported 和 MicroWIN版本。
     """
     missing = paths.check()
     try:
@@ -30,13 +31,16 @@ def smart_doctor() -> dict:
     except paths.PathError:
         exe = None
     template = paths.blank_template()
+    version = paths.file_version(exe) if exe else None
     return {
         "ok": not missing,
+        "ui_file_build_supported": version == ui_files.BUILD,
+        "ui_file_requirements": "V3.3.0.1 英文界面，只打开一个工程副本。无需注入器。",
         "仓库根": paths.ROOT,
         "引擎DLL": paths.DLL,
         "注入器": paths.INJECTOR,
         "MicroWIN": exe or "未找到",
-        "MicroWIN版本": paths.file_version(exe) if exe else None,
+        "MicroWIN版本": version,
         "空白模板": template or "未找到（新建工程会失败，可传 project_path 绕开）",
         "模板版本": container.probe(template)["version"] if template and os.path.isfile(template) else None,
         "脚本超时秒": engine.SCRIPT_TIMEOUT,
@@ -140,25 +144,63 @@ def smart_plc_write(ip: str, address: str, value: int, confirm: bool = False) ->
 
 # ---------- UI 自动化 ----------
 
+def _ui_call(fn, *args):
+    # MCP 2 会隐藏普通异常的内容。保留可由调用方处理的界面提示。
+    try:
+        return fn(*args)
+    except ui.UiError as e:
+        raise ToolError(str(e)) from e
+
+
 @mcp.tool()
 def smart_ui_project_tree() -> dict:
     """读取【已打开的】MicroWIN 里的工程：文件名、CPU 型号、POU 列表。已实测。
 
     只接管已打开的实例，不会替你启动软件或打开工程（以免顶掉你正编辑的工程）。
     """
-    return ui.read_project_tree()
+    return _ui_call(ui.read_project_tree)
 
 
 @mcp.tool()
 def smart_ui_output() -> dict:
     """回读 MicroWIN 输出窗口（编译结果 / 错误列表）。只读。"""
-    return ui.read_output_window()
+    return _ui_call(ui.read_output_window)
 
 
 @mcp.tool()
 def smart_ui_compile(confirm: bool = False) -> dict:
     """调用 Ribbon【编译】，需 confirm=True。请用 smart_ui_output 回读结果。"""
-    return ui.compile_project(confirm=confirm)
+    return _ui_call(ui.compile_project, confirm)
+
+
+@mcp.tool()
+def smart_ui_import_awl(project_path: str, awl_path: str, confirm: bool = False,
+                        replace_program: bool = False) -> dict:
+    """V3.3.0.1 英文界面：向已打开的工程副本导入 POU，两个路径均为绝对路径，需 confirm=True。
+
+    MAIN 会替换整个程序，另需 replace_program=True。拒绝中文块名和自动覆盖同名子程序，允许中文注释。
+    返回实际块号和输出窗口信息。即使报错也可能改变当前工程，不自动保存或编译。
+    """
+    return _ui_call(ui_files.import_awl, project_path, awl_path, confirm, replace_program)
+
+
+@mcp.tool()
+def smart_ui_export_awl(project_path: str, awl_path: str, block: str = "OB1",
+                        include_dependencies: bool = False, confirm: bool = False) -> dict:
+    """V3.3.0.1 英文界面：从已打开的工程导出新的 .awl 文件。使用绝对路径，需 confirm=True。
+
+    block 可填名称或编号。MAIN（OB1）导出所有程序块，其他块可选是否同时导出依赖项。
+    """
+    return _ui_call(ui_files.export_awl, project_path, awl_path, block, include_dependencies, confirm)
+
+
+@mcp.tool()
+def smart_ui_save_as(project_path: str, output_path: str, confirm: bool = False) -> dict:
+    """V3.3.0.1 英文界面：将已打开的工程另存为新的 .smartV3，使用绝对路径，需 confirm=True。
+
+    目标工程名请使用英文，不覆盖已有文件。成功后当前工程切换到 output_path，后续操作请使用这个新路径。
+    """
+    return _ui_call(ui_files.save_as, project_path, output_path, confirm)
 
 
 # ---------- 引擎调用（注入路线，全自动，无 UI）----------
@@ -175,7 +217,7 @@ def smart_awl_analyze(awl_path: str) -> dict:
 
 @mcp.tool()
 def smart_export_blocks(project_path: str, blocks: dict) -> dict:
-    """【全自动】从 V3 工程导出若干程序块为 AWL 文本。
+    """【仅 V3.2 原生引擎】从工程导出 AWL。V3.3 请用 smart_ui_export_awl。
 
     blocks = {"块名": "输出路径", ...}，块名如 "初始化"、"地址判定"。
     自动启动独立实例、注入引擎、按名查块、导出、关实例 —— 全程无 UI，不碰你正编辑的工程。
@@ -187,7 +229,7 @@ def smart_export_blocks(project_path: str, blocks: dict) -> dict:
 
 @mcp.tool()
 def smart_compile_and_export(project_path: str, blocks: dict) -> dict:
-    """【全自动】编译工程并导出若干块（一次注入完成）。
+    """【仅 V3.2 原生引擎】编译工程并导出若干块。V3.3 请用 smart_ui_compile 和 smart_ui_export_awl。
 
     用于"改完验证"：编译看是否通过，同时导出块文本供检查。
     返回编译是否成功 + 每块导出是否成功。
@@ -203,7 +245,7 @@ def smart_check_stl(awl_path: str) -> dict:
     不启动软件，写完 AWL 先过这一关，省得白跑一趟部署。
     规则：一个 Network 只能有一条独立逻辑行(rung)。已双向验证（坏样本 9/9、好样本零误报）。
 
-    注意这是【启发式规则】，权威判据是 smart_validate_project（问软件本人）。
+    这是启发式检查。smart_validate_project 仅适用于 V3.2 原生引擎。
     另：软件的编译 ret=0 **不代表没有无效程序段** —— 无效网络被排除在编译之外。
     """
     return stlcheck.check_file(awl_path)
@@ -211,7 +253,7 @@ def smart_check_stl(awl_path: str) -> dict:
 
 @mcp.tool()
 def smart_validate_project(project_path: str, block_names: list[str]) -> dict:
-    """【权威判据】问软件本人：这些块里有没有"无效程序段"（打开工程会标红的那种）。
+    """【仅 V3.2 原生引擎】检查程序块是否有无效程序段。
 
     走引擎 POU_IsValidNet 逐网络判定，是软件自己的答案，不是静态猜测。
     已用真实案例验证：已知坏样本精确报出 9 个无效网络、已知好样本 0 误报。
@@ -279,7 +321,7 @@ def _slim_report(report):
 def smart_deploy(awl_files: list[str], project_path: str = "",
                  symbols: dict = None, verify_block: str = "",
                  open_after: bool = False, verbose: bool = False) -> dict:
-    """【全自动·推荐入口】把 AWL 块部署进工程并做五关验证，一步到位。
+    """【仅 V3.2 原生引擎】把 AWL 块部署进工程并做五关验证。V3.3 请用 smart_ui_import_awl。
 
     五关（任何一关不过都会如实报 FAIL，不吹成功）：
       1 静态预检   离线秒级，先挡明显问题
@@ -315,7 +357,7 @@ def smart_deploy(awl_files: list[str], project_path: str = "",
 
 @mcp.tool()
 def smart_overview(project_path: str) -> dict:
-    """读工程结构概览：有哪些块、各干什么、谁调用谁、用了哪些 I/O。只读。
+    """【仅 V3.2 原生引擎】读工程结构概览。V3.3 请用 smart_ui_project_tree 读取块列表。
 
     拿到一个别人的工程时先跑这个，比一个块一个块点开看快得多。
     每个块给出：名字/ID/类型、网络数、指令数、TITLE、块注释、
@@ -332,7 +374,7 @@ def smart_overview(project_path: str) -> dict:
 @mcp.tool()
 def smart_export_all(project_path: str, out_dir: str,
                      encoding: str = "utf-8") -> dict:
-    """把工程里【所有】程序块各导出成一个 .awl 文件 —— 不用先知道块名。
+    """【仅 V3.2 原生引擎】逐块导出 .awl 文件。V3.3 请用 smart_ui_export_awl 导出 MAIN。
 
     拿到一个别人的工程想看内容、或者想把程序纳入 git 版本管理时用这个：
     一次调用就把 OB1/SBR/INT 全部落到 out_dir，每块一个文件，文件名就是块名。
@@ -348,7 +390,7 @@ def smart_export_all(project_path: str, out_dir: str,
 
 @mcp.tool()
 def smart_set_symbols(project_path: str, symbols: dict) -> dict:
-    """给 I/O 地址命名（写符号表），之后程序里就能用符号名代替 I0.0 这种绝对地址。
+    """【仅 V3.2 原生引擎】给 I/O 地址命名（写符号表）。
 
     symbols = {"符号名": "绝对地址"}，如 {"电机启动": "I0.0", "急停": "I0.7"}。
     做法：I/O 变量表里每个 I/O 点本来就有一行、地址是现成的，这里改的是那一行的名字。
@@ -377,7 +419,7 @@ def smart_open_project(project_path: str) -> dict:
 
 @mcp.tool()
 def smart_import_blocks(project_path: str, awl_files: list[str], save: bool = True) -> dict:
-    """【全自动】把 AWL 程序块导入工程并编译验证（一次注入）。
+    """【仅 V3.2 原生引擎】导入并编译 AWL。V3.3 请用 smart_ui_import_awl 和 smart_ui_compile。
 
     awl_files 是 .awl 文件路径列表（可由你生成或修改）。已闭环验证：导入的改动真实落进工程。
     ⚠ 会修改工程；project_path 请用副本或新工程，别直接改客户原始工程。
@@ -389,7 +431,7 @@ def smart_import_blocks(project_path: str, awl_files: list[str], save: bool = Tr
 
 @mcp.tool()
 def smart_run_workflow(project_path: str, commands: list[str]) -> dict:
-    """【全自动】在工程上执行一整条引擎脚本（一次注入，主线程顺序执行）。
+    """【仅 V3.2 原生引擎】执行引擎脚本。V3.3 请使用 smart_ui_ 系列工具。
 
     commands 每条是一个子命令（按顺序在主线程执行）：
       "EXPORT 块名|输出路径"   导出 POU 为 AWL

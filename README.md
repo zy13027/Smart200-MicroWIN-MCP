@@ -2,44 +2,35 @@
 
 用 MCP 驱动 S7-200 SMART（STEP 7-Micro/WIN SMART V3）做工程分析、在线通讯与界面自动化。
 
-对标本机的 TIA Portal MCP，但**架构完全不同**：MicroWIN SMART 没有 Openness
-等价物（无 COM、无命令行、内置 JSON-RPC 只管 PROFINET、内置 AI 只连云端问答），
-所以做成三层混合，各层可靠度不同，工具描述里都如实标注。
+**V3.3 使用 `smart_ui_*` 工具。** 文件操作适用于 STEP 7-Micro/WIN SMART V3.3.0.1
+英文界面。请先打开一个工程副本。V3.2 的原生引擎使用固定地址，在 V3.3 上已禁用。
 
-## 能力与可靠度
+## 功能与验证范围
 
-| 层 | 能力 | 状态 |
+| 功能 | 操作 | 验证范围 |
 |---|---|---|
-| **引擎调用（注入）** | **导出 AWL/XML、编译、保存、整条脚本工作流** | ✅ **已打通**，与手动导出逐字节一致，稳定不崩 |
-| AWL 解析 | 程序块文本解析 + 程序验证（网络/指令/地址读写） | ✅ 实测 |
-| 离线工程解析 | V2 `.smart` 解包、符号、POU 名、功能框统计、工程对比 | ✅ 11/11 真实工程验证 |
-| | V3 `.smartV3` 离线 | ❌ 加密 —— 但**引擎注入可处理 V3 工程** |
-| UI 自动化 | 读项目树（CPU 型号 + POU 列表） | ✅ 实测（引擎路线打通后已非主力） |
-| 在线通讯 | snap7 读写 V/M/I/Q、CPU 信息 | ⚠️ 代码就绪，**未经真机验证** |
+| V3.3 项目树 | 读取 CPU 型号、程序块名称和编号 | ST32 工程副本 |
+| V3.3 文件操作 | 导入 AWL、按块或连同依赖项导出、工程另存为 | 已重新打开 ST32 测试工程，核对 5 个程序块 |
+| V3.3 编译 | 执行编译并读取输出窗口 | 测试工程 0 个错误、0 个警告，已查看 3 个有效梯形图程序段 |
+| AWL 静态分析 | 解析程序段、指令及地址，检查程序段结构 | 离线测试，不代替软件编译 |
+| V3 工程文件 | 识别 `.smartV3` 格式和版本 | 无法离线解析程序内容 |
+| V2 工程文件 | 解包 `.smart`、读取符号和块名、比较工程 | 历史样本通过，本次未复测私有工程 |
+| V3.2 原生引擎 | XML 导出、符号表修改、脚本和部署 | 仅限旧版本，V3.3 禁用 |
+| PLC 通信 | snap7 读取 CPU 信息、读写存储区 | 未连接实际 PLC 验证 |
 
-**全自动工作流**（对标博途 MCP）：`smart_run_workflow(工程路径, ["COMPILE","EXPORT 初始化|out.awl","SAVE"])`
-一次注入执行整条流程，无 UI、毫秒级、进程稳定。详见 docs/ENGINE_INJECTION.md。
+## V3.3 快速开始
 
-**最实用的一点**：V3.x 打不开老的 V2 工程（需迁移，且迁移只吃 V2.8 存的）。
-本工具能直接离线读 V2 `.smart`，**不装 V2.8 也能看老天车程序的符号、POU 和用了哪些指令**。
+在仓库根目录运行以下 PowerShell 命令。V3.3 界面操作无需编译 DLL 或安装注入器。
 
-## 三步上手
-
-```bash
-# 1. 依赖
-pip install -r requirements.txt
-
-# 2. 编译注入用的 DLL（自动找 VS Build Tools，找不到会告诉你缺什么）
-python native/bootstrap/build.py
-
-# 3. 挂上 MCP
-claude mcp add smart200 -s user -- python <仓库路径>/run.py
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+claude mcp add smart200 -s user -- (Resolve-Path .\.venv\Scripts\python.exe).Path (Resolve-Path .\run.py).Path
 ```
 
-挂好之后**先跑 `smart_doctor`**，它会一次说清缺什么、怎么补。
-
-**路径不用改。** 仓库放哪个盘都行（注入 DLL 运行时自寻路径），
-MicroWIN 安装位置自动探测。探测不到时按 `smart_doctor` 的提示设一个环境变量：
+调用 `smart_doctor` 核对可执行文件和模板版本。V3.3 请查看 `ui_file_build_supported`。
+`ok` 保留原有含义，表示 V3.2 原生引擎是否就绪，在 V3.3 上为 `false`。
+软件通过注册表和常见安装目录自动检测，也可用以下环境变量指定路径。
 
 | 环境变量 | 作用 |
 |---|---|
@@ -59,7 +50,31 @@ MicroWIN 安装位置自动探测。探测不到时按 `smart_doctor` 的提示�
 }
 ```
 
-## 示例工程（`examples/demo_station/`）
+## V3.3 导入、编译和另存为
+
+只保留一个 Micro/WIN SMART 工程窗口，展开功能区。先调用 `smart_ui_project_tree` 核对
+工程名和块号。下表中的路径均为绝对路径，目标目录须已存在，输出文件必须使用新文件名。
+文件操作和编译均需显式指定 `confirm=True`。
+
+| 顺序 | 工具 | 操作和检查 |
+|---|---|---|
+| 1 | `smart_ui_save_as` | 将当前 `project_path` 另存为 `output_path`（`.smartV3`）。后续用返回的 `project` 作为 `project_path`。 |
+| 2 | `smart_ui_import_awl` | 从 `awl_path` 导入 POU。检查 `ok`、`errors`、`warnings` 和每个块的 `assigned_id`。 |
+| 3 | `smart_ui_compile`、`smart_ui_output` | 等待编译结束，核对本次编译的块列表、错误和警告。按钮已触发不代表编译通过。 |
+| 4 | `smart_ui_save_as` | 核对无误后将结果另存为新的工程文件。 |
+| 5 | `smart_ui_export_awl` | 可重新打开结果工程复核。默认 `block="OB1"`，所有程序块写入同一 `awl_path`。按名称或编号选其他块时，可指定 `include_dependencies=True` 同时导出依赖项。 |
+
+**导入 MAIN 会替换整个程序**，因此还需 `replace_program=True`。请保留原工程。
+同名块冲突或出现保存更改的提示时，工具取消导入。即使软件显示导入成功，
+也可能同时报告错误并改变当前工程。出错时先检查输出窗口，避免保存错误结果。
+工具不会自动改写调用指令中的块号，也不会把 AWL 当作完整工程备份。
+
+**中文兼容性。** 本机英文界面可读写中文 AWL 文件名和中文注释。实测导入中文块名时，
+软件将其显示为问号，调用该块时编译报错。另存为中文工程名时软件也会报错。
+工具在操作前检查这两种情况并停止，不自动改名。AWL 支持 UTF-8 或系统 ANSI 编码，
+导入时在临时目录转换为系统 ANSI 编码和 CRLF 换行，保留原文件。
+
+## V3.2 示例工程（`examples/demo_station/`）
 
 一个从空白模板从零生成、五关验证过的完整工程，可以直接抄改：
 **双工位自动上料·加工·出料站，18 块 / 231 网络 / 635 条指令 / 158 种指令助记符**。
@@ -78,7 +93,7 @@ MicroWIN 安装位置自动探测。探测不到时按 `smart_doctor` 的提示�
 另有 `examples/instruction_probe/`：问软件"这条指令你到底认不认"的可复跑探针。
 实测 22 条的结论是只有 `NETR`/`NETW` 不支持 —— 别凭印象回避指令。
 
-## 90% 的活只用一个工具
+## V3.2 原生引擎示例（不适用于 V3.3）
 
 ```python
 smart_deploy(
@@ -92,22 +107,19 @@ smart_deploy(
 别拆成 `smart_set_symbols` + `smart_deploy` + `smart_open_project` 三次调用 ——
 每次调用都要重启一个 MicroWIN 实例（约 16 秒等工程载入），拆开就是三倍时间。
 
-## 工具（25 个）
+## 工具（28 个）
 
-**先跑这个**：`smart_doctor`（环境自检）
-**主入口**：`smart_deploy`（设符号+部署+五关验证，一步到位）
-**常用**：`smart_validate_project`（问引擎要真值）`smart_check_stl`（离线秒级预检）
-`smart_overview`（一屏看清工程结构：有哪些块、各干什么、谁调用谁）
-`smart_export_all`（把整个工程连同符号表导出，导出目录自包含）
-`smart_export_blocks`（按块名导）`smart_awl_analyze`
-**其余**：`smart_set_symbols` `smart_open_project` `smart_run_workflow`
-`smart_import_blocks` `smart_compile_and_export`
-**离线**：`smart_probe` `smart_list_projects` `smart_analyze` `smart_symbols`
-`smart_function_blocks` `smart_compare`
-**在线**：`smart_plc_info` `smart_plc_read` `smart_plc_write`
-**界面**：`smart_ui_project_tree` `smart_ui_output` `smart_ui_compile`
+| 用途 | 工具 |
+|---|---|
+| 环境检查、打开工程 | `smart_doctor`、`smart_open_project` |
+| 界面操作 | `smart_ui_project_tree`、`smart_ui_output`、`smart_ui_compile` |
+| V3.3 文件操作 | `smart_ui_import_awl`、`smart_ui_export_awl`、`smart_ui_save_as` |
+| 离线分析 | `smart_probe`、`smart_list_projects`、`smart_awl_analyze`、`smart_check_stl` |
+| V2 工程解析 | `smart_analyze`、`smart_symbols`、`smart_function_blocks`、`smart_compare` |
+| PLC 通信 | `smart_plc_info`、`smart_plc_read`、`smart_plc_write` |
+| 仅 V3.2 原生引擎 | `smart_deploy`、`smart_validate_project`、`smart_overview`、`smart_export_all`、`smart_export_blocks`、`smart_set_symbols`、`smart_run_workflow`、`smart_import_blocks`、`smart_compile_and_export` |
 
-## 五关验证（`smart_deploy`）
+## V3.2 五关验证（`smart_deploy`）
 
 **血泪教训：软件的 `COMPILE ret=0` 不能当通过判据。** 无效程序段会被标红并
 **排除在编译之外**，其余照常编译 → 返回成功，据此报"已验证"会骗人（真踩过）。
@@ -162,7 +174,7 @@ S7-200 SMART 只有**梯形图 LAD / 功能块图 FBD / 语句表 STL** 三种�
 所以 AWL（= STL 文本）导入后在软件里显示成梯形图很正常 —— 工程语言默认是 LAD，
 同一份程序的不同视图而已。要看语句表，在软件界面上切视图即可，整个工程一起变。
 
-## 符号表（已打通）
+## V3.2 原生引擎的符号表操作
 
 给 I/O 地址命名后，AWL 里就能直接写符号名，可读性和现场维护性好得多：
 
@@ -198,13 +210,14 @@ Network 1
 3. 绝不按进程名批量杀 `MWSmartV3.exe`
 4. 写 PLC、点编译等会改变状态的操作，一律要求显式 `confirm=True`
 5. 找不到控件/解不开文件就抛异常，**绝不静默返回空**——那会把失败伪装成成功
-6. **改已存在的工程前自动备份** `<工程>.bak`（以前只在文档里写"请用副本"，靠自觉）
-7. **进程退出时收掉自己起的实例**（`atexit`），只收自己起的，绝不按进程名批量杀
+6. V3.2 的 `smart_deploy` 在修改已有工程前备份到 `<工程>.bak`。V3.3 界面操作请先另存为副本。
+7. 原生引擎退出时清理自己启动的实例。通过 `smart_open_project` 打开的窗口保留给用户。
 8. **注入串行化**：命令/结果文件全局只有一份，并发会串台且串台结果看着像正常结果
 
 ## 测试
 
-```bash
+```powershell
+python tests/test_v33.py        # 版本检查、文件保护和界面操作
 python tests/test_stlcheck.py   # 网络结构 / SMART 不支持的助记符
 python tests/test_enginelog.py  # 引擎日志判据
 python tests/test_persist.py    # 落盘校验 + 第4关往返判据
@@ -214,7 +227,7 @@ python tests/test_export.py     # 拆块 / 符号表读取 / 调用关系解析
 python tests/test_all.py        # 容器/解析层，部分小节需真实工程样本（缺了打印 SKIP）
 ```
 
-离线部分 clone 下来就能跑，**合计 113 项**。
+测试脚本不连接 PLC。未配置私有工程样本时，相关检查会显示 `SKIP`。
 
 每套都含**反向哨兵**（哨兵若 PASS 就说明测试本身坏了）。关键修复还做过
 **故障注入验证** —— 把修复改回去，确认测试真的会 FAIL，再还原并核对文件 MD5。
@@ -242,6 +255,6 @@ python tests/test_all.py        # 容器/解析层，部分小节需真实工程
 - 不还原逐网络 LAD/STL 逻辑（定长记录字段布局未逆向完，强行输出等于编造）
 - 离线拿不到当前 CPU 型号（工程存模块 ID），改由 UI 层读
 - `project_name` 是工程内部名，可能与文件名不同（另存改名后不同步），两者都对
-- UI 层依赖简体中文界面 + V3.2，换语言或版本需重新探查控件名
+- V3.3 的文件操作只验证了 V3.3.0.1 英文界面。其他语言、版本和自定义功能区布局未经验证。
 
 详细逆向记录见 [docs/FORMAT.md](docs/FORMAT.md)。

@@ -134,15 +134,16 @@ def native_issue(exe):
 
 def check(require_injector=True):
     """开工前自检：缺什么一次说清，别等注入到一半才炸。"""
+    # 版本不匹配时，补装旧的注入器也无法解决问题。
+    try:
+        issue = native_issue(mwsmart())
+        if issue:
+            return [issue]
+    except PathError as e:
+        return [str(e)]
     missing = []
     if not os.path.exists(DLL):
         missing.append("引擎 DLL 不存在：%s\n     → 跑 python native/bootstrap/build.py 编译" % DLL)
     if require_injector and not os.path.exists(INJECTOR):
         missing.append("注入器不存在：%s\n     → 在 native/injector 下 dotnet publish -c Release -r win-x86" % INJECTOR)
-    try:
-        issue = native_issue(mwsmart())
-        if issue:
-            missing.append(issue)
-    except PathError as e:
-        missing.append(str(e))
     return missing
