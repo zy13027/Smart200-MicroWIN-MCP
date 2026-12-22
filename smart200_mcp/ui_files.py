@@ -346,7 +346,25 @@ def import_awl(project_path, awl_path, confirm=False, replace_program=False):
     lines = ui.output_lines(session.app)
     actual = [p for p, _ in session.pous()]
     report = _import_report(requested, actual, lines, "\n".join(filter(None, [failure, *errors])))
+    checks = _dynamic_inputs(data)
+    if checks:
+        report["lad_checks"] = checks
+        report["note"] += " AWL 导入可能填入轴默认值。请对照原梯形图，重新打开工程核对可选输入。"
     return {"project": str(session.path), "source": str(source), **report}
+
+
+def _dynamic_inputs(data):
+    """AWL 无法区分梯形图中的空引脚和显式引用轴默认值。"""
+    checks = []
+    for number, line in enumerate(data.decode("mbcs").splitlines(), 1):
+        code = line.split("//", 1)[0]
+        call = re.match(r"^\s*FBCALL\s+(MC_\w+)\s*,\s*([^,]+),", code, re.I)
+        if call:
+            fields = re.findall(r"\bDynamic_Default\.(Default_(?:Acc|Decel|Jerk))\b", code, re.I)
+            if fields:
+                checks.append({"line": number, "instruction": call[1],
+                               "instance": call[2].strip(), "defaults": fields})
+    return checks
 
 
 @ui.serialized

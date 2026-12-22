@@ -43,6 +43,86 @@ class Compatibility(unittest.TestCase):
             find.assert_not_called()
 
 
+class OfflineCompile(unittest.TestCase):
+    result = ["Compiling Program Block...", "Total Errors: 0, Total Warnings: 0"]
+
+    def setUp(self):
+        def mock(obj, name):
+            ctx = patch.object(obj, name)
+            self.addCleanup(ctx.stop)
+            return ctx.start()
+        self.session = mock(ui_files, "_Session").return_value
+        self.session.pid = 42
+        self.session.hwnd = 10
+        self.session._dialog.return_value = None
+        self.session._menus.return_value = []
+        self.gui = mock(ui, "win32gui")
+        self.gui.GetForegroundWindow.return_value = 10
+        self.gui.IsIconic.return_value = False
+        self.buttons = mock(ui, "window").return_value.descendants
+        self.button = self.buttons.return_value[0]
+        self.button.window_text.return_value = "Compile"
+        self.button.element_info.process_id = 42
+        self.buttons.return_value = [self.button]
+        self.output = mock(ui, "output_lines")
+        self.output.side_effect = [[], self.result, self.result]
+        mock(ui, "time").monotonic.side_effect = [0, 1, 11]
+
+    def build(self):
+        return ui.compile_project(True, r"C:\test.smartV3")
+
+    def test_stop_button_or_changed_label(self):
+        for labels in (["STOP"], ["Compile", "STOP"]):
+            self.button.window_text.side_effect = labels
+            self.assertRaises(ui.UiError, self.build)
+        self.button.invoke.assert_not_called()
+
+    def test_focus_lost_before_invoke(self):
+        self.gui.GetForegroundWindow.side_effect = [10, 11]
+        self.assertRaises(ui.UiError, self.build)
+        self.button.invoke.assert_not_called()
+
+    def test_wrong_project(self):
+        self.session._check_project.side_effect = ui.UiError("wrong project")
+        self.assertRaises(ui.UiError, self.build)
+        self.button.invoke.assert_not_called()
+
+    def test_modal_after_invoke(self):
+        self.session._dialog.side_effect = [None, None, 123]
+        self.assertRaises(ui.UiError, self.build)
+        self.button.invoke.assert_called_once()
+        self.gui.PostMessage.assert_not_called()
+
+    def test_unchanged_totals(self):
+        self.output.side_effect = [self.result, self.result]
+        self.assertFalse(self.build()["verified"])
+
+    def test_fresh_build(self):
+        report = self.build()
+        self.assertTrue(report["verified"] and report["ok"])
+        self.button.invoke.assert_called_once()
+
+    def test_failed_build(self):
+        failed = ["Compiling Program Block...", "Total Errors: 2, Total Warnings: 1"]
+        self.output.side_effect = [[], failed, failed]
+        report = self.build()
+        self.assertFalse(report["ok"])
+        self.assertEqual((report["errors"], report["warnings"]), (2, 1))
+
+    def test_import_or_incomplete_output(self):
+        for lines in (self.result[1:], self.result[:1], ["Invalid network", *self.result],
+                      self.result * 2, ["Import was Successful", *self.result]):
+            self.assertIsNone(ui._build_totals(lines))
+
+    def test_optional_inputs(self):
+        data = (b"// FBCALL MC_Stop, #X, Dynamic_Default.Default_Jerk\n"
+                b"FBCALL MC_Halt, #H, Axis, Go, Axis.Axis_Config.Dynamic_Default.Default_Decel, 0.0\n"
+                b"FBCALL MC_Stop, #S, Axis, Go, 500.0, Axis.Axis_Config.Dynamic_Default.Default_Jerk")
+        checks = ui_files._dynamic_inputs(data)
+        self.assertEqual([(x["instance"], x["defaults"]) for x in checks],
+                         [("#H", ["Default_Decel"]), ("#S", ["Default_Jerk"])])
+
+
 class UiFiles(unittest.TestCase):
     SBR = ("SUBROUTINE_BLOCK Test:SBR17\nTITLE=Test\nBEGIN\nNetwork 1\n"
            "\tLD     M10.0\n\t=      M10.2\nEND_SUBROUTINE_BLOCK\n")

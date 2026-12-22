@@ -12,6 +12,7 @@ V3.3 英文界面已用空白工程副本验证项目树、编译和输出窗口
 from functools import wraps
 import re
 import threading
+import time
 
 import win32gui
 from pywinauto import Desktop
@@ -119,16 +120,59 @@ def read_output_window():
 
 
 @serialized
-def compile_project(confirm=False):
-    """调用 Ribbon 的编译按钮，结果需从输出窗口回读。"""
-    if not confirm:
-        raise UiError("编译会操作当前工程，需显式传 confirm=True。")
-    app = find_app()
-    buttons = [b for b in app.descendants(control_type="Button")
-               if b.window_text() in ("Compile", "编译") and b.is_enabled()]
+def compile_project(confirm=False, project_path=None):
+    """只在指定工程的功能区调用编译，禁止按屏幕坐标操作。"""
+    if confirm is not True or not project_path:
+        raise UiError("编译需要指定工程绝对路径并显式传 confirm=True。")
+    from .ui_files import _Session
+    session = _Session(project_path, confirm)
+    _compile_ready(session)
+    before = tuple(output_lines(session.app))
+    ribbon = window(session.ribbon)
+    buttons = [b for b in ribbon.descendants(control_type="Button")
+               if b.window_text() in ("Compile", "编译") and b.is_visible() and b.is_enabled()]
     if len(buttons) != 1:
-        raise UiError("无法确定唯一可用的编译按钮，请检查 Ribbon 选项卡。")
+        raise UiError("请在 PLC 选项卡中显示唯一可用的编译按钮。")
     button = buttons[0]
+    session._check_project()
     label = button.window_text()
+    if (label not in ("Compile", "编译") or button.element_info.process_id != session.pid
+            or not button.is_visible() or not button.is_enabled()):
+        raise UiError("编译按钮已改变，已停止操作。")
+    _compile_ready(session)
     button.invoke()
-    return {"clicked": label, "note": "请用 smart_ui_output 回读结果", "verified": False}
+    result = {"project": str(session.path), "clicked": label, "verified": False}
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        _compile_ready(session)
+        lines = tuple(output_lines(session.app))
+        totals = _build_totals(lines)
+        if lines != before and totals is not None:
+            session._check_project()
+            _compile_ready(session)
+            if tuple(output_lines(session.app)) == lines:
+                errors, warnings = totals
+                return dict(result, verified=True, ok=errors == 0, errors=errors,
+                            warnings=warnings, output=list(lines))
+    return dict(result, note="未确认本次编译结果。请核对输出窗口，勿自动重试。")
+
+
+def _compile_ready(session):
+    hwnd = session.hwnd
+    if (win32gui.IsIconic(hwnd) or not session.app.is_enabled() or session._dialog()
+            or session._menus() or win32gui.GetForegroundWindow() != hwnd):
+        raise UiError("工程窗口失去焦点或出现菜单、对话框。请检查当前状态，勿自动确认或重试。")
+
+
+def _build_totals(lines):
+    rows = [s.strip() for s in lines if s.strip()]
+    if not rows or not any(s.startswith("Compiling ") for s in rows):
+        return None
+    pattern = r"Total Errors:\s*(\d+),\s*Total Warnings:\s*(\d+)"
+    totals = [m for s in rows if (m := re.fullmatch(pattern, s))]
+    if len(totals) != 1 or totals[0].string != rows[-1]:
+        return None
+    if any(re.search(r"(?i)import|invalid network|\berror\b", s) for s in rows) and int(totals[0][1]) == 0:
+        return None
+    return tuple(map(int, totals[0].groups()))

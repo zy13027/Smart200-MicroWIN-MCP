@@ -168,9 +168,11 @@ def smart_ui_output() -> dict:
 
 
 @mcp.tool()
-def smart_ui_compile(confirm: bool = False) -> dict:
-    """调用 Ribbon【编译】，需 confirm=True。请用 smart_ui_output 回读结果。"""
-    return _ui_call(ui.compile_project, confirm)
+def smart_ui_compile(project_path: str, confirm: bool = False) -> dict:
+    """V3.3 英文界面。指定已打开工程的绝对路径，在 PLC 选项卡编译，需 confirm=True。
+    verified 表示读到本次编译结果，是否通过请检查 ok、errors 和 warnings。禁止按坐标重试。
+    """
+    return _ui_call(ui.compile_project, confirm, project_path)
 
 
 @mcp.tool()
