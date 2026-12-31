@@ -7,6 +7,10 @@
 **V3.3 使用 `smart_ui_*` 工具。** 文件操作适用于 STEP 7-Micro/WIN SMART V3.3.0.1
 英文界面。请先打开一个工程副本。V3.2 的原生引擎使用固定地址，在 V3.3 上已禁用。
 
+[![Smart200 MCP 架构总览：离线分析、V3.3 界面、V3.2 原生和 PLC 通讯是独立路径。](docs/architecture.svg)](docs/ARCHITECTURE.md)
+
+[开发者架构指南](docs/ARCHITECTURE.md)：查看模块职责、V3.3 界面调用时序和离线核对数据流。
+
 ## 功能与验证范围
 
 | 功能 | 操作 | 验证范围 |
