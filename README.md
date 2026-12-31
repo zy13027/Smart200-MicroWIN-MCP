@@ -2,6 +2,8 @@
 
 用 MCP 驱动 S7-200 SMART（STEP 7-Micro/WIN SMART V3）做工程分析、在线通讯与界面自动化。
 
+[GitHub Releases](https://github.com/zy13027/Smart200-MicroWIN-MCP/releases) · [更新日志](CHANGELOG.md)
+
 **V3.3 使用 `smart_ui_*` 工具。** 文件操作适用于 STEP 7-Micro/WIN SMART V3.3.0.1
 英文界面。请先打开一个工程副本。V3.2 的原生引擎使用固定地址，在 V3.3 上已禁用。
 
@@ -13,6 +15,7 @@
 | V3.3 文件操作 | 导入 AWL、按块或连同依赖项导出、工程另存为 | 已重新打开 ST32 测试工程，核对 5 个程序块 |
 | V3.3 编译 | 执行编译并读取输出窗口 | 测试工程 0 个错误、0 个警告，已查看 3 个有效梯形图程序段 |
 | AWL 静态分析 | 解析程序段、指令及地址，检查程序段结构 | 离线测试，不代替软件编译 |
+| V3.3 离线核对 | 对比变量表与读回表、检查符号跟踪 XML、诊断 Windows 代码页 | 仅核对导出文件，不证明工程或 PLC 状态 |
 | V3 工程文件 | 识别 `.smartV3` 格式和版本 | 无法离线解析程序内容 |
 | V2 工程文件 | 解包 `.smart`、读取符号和块名、比较工程 | 历史样本通过，本次未复测私有工程 |
 | V3.2 原生引擎 | XML 导出、符号表修改、脚本和部署 | 仅限旧版本，V3.3 禁用 |
@@ -20,7 +23,20 @@
 
 ## V3.3 快速开始
 
-在仓库根目录运行以下 PowerShell 命令。V3.3 界面操作无需编译 DLL 或安装注入器。
+需要 Windows 和 Python 3.11 或更高版本。V3.3 界面操作无需编译 DLL 或安装注入器。
+从 [v0.3.0 发布页](https://github.com/zy13027/Smart200-MicroWIN-MCP/releases/tag/v0.3.0)
+下载 wheel，在下载目录运行以下 PowerShell 命令：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .\smart200_mcp-0.3.0-py3-none-any.whl
+claude mcp add smart200 -s user -- (Resolve-Path .\.venv\Scripts\smart200-mcp.exe).Path
+```
+
+使用其他 MCP 客户端时，将同一个 `smart200-mcp.exe` 的绝对路径配置为 stdio 命令。
+wheel 和 Python 源码包不含示例工程或 V3.2 原生组件。需要这些文件时，使用仓库检出
+或 GitHub 自动生成的仓库源码归档；V3.2 原生工具还需要本地构建注入器。
+从仓库根目录运行时，仍可使用原有入口：
 
 ```powershell
 python -m venv .venv
@@ -38,7 +54,8 @@ claude mcp add smart200 -s user -- (Resolve-Path .\.venv\Scripts\python.exe).Pat
 | `SMART200_TEMPLATE` | 空白模板工程路径（默认取安装目录下的 `template.smartV3`） |
 | `SMART200_SCRIPT_TIMEOUT` | 单次注入等待上限，默认 180 秒；大工程编译慢可调大 |
 
-也可以写进仓库根的 `.smart200_local.json`（已 gitignore）：
+从仓库运行时，也可以写进仓库根的 `.smart200_local.json`（已 gitignore）；
+使用安装包时请通过上述环境变量配置：
 
 ```json
 {
@@ -68,6 +85,9 @@ claude mcp add smart200 -s user -- (Resolve-Path .\.venv\Scripts\python.exe).Pat
 同名块冲突或出现保存更改的提示时，工具取消导入。即使软件显示导入成功，
 也可能同时报告错误并改变当前工程。出错时先检查输出窗口，避免保存错误结果。
 工具不会自动改写调用指令中的块号，也不会把 AWL 当作完整工程备份。
+
+涉及运动控制块时，请根据导入报告在 LAD 中复核默认输入。Modbus RTU 程序段请对照
+同版本 LAD 导出，核对调用前后的 `EN` 保存与恢复；静态预检不能替代编译与人工复核。
 
 **中文兼容性。** 本机英文界面可读写中文 AWL 文件名和中文注释。实测导入中文块名时，
 软件将其显示为问号，调用该块时编译报错。另存为中文工程名时软件也会报错。
@@ -107,7 +127,7 @@ smart_deploy(
 别拆成 `smart_set_symbols` + `smart_deploy` + `smart_open_project` 三次调用 ——
 每次调用都要重启一个 MicroWIN 实例（约 16 秒等工程载入），拆开就是三倍时间。
 
-## 工具（28 个）
+## 工具（31 个）
 
 | 用途 | 工具 |
 |---|---|
@@ -115,6 +135,7 @@ smart_deploy(
 | 界面操作 | `smart_ui_project_tree`、`smart_ui_output`、`smart_ui_compile` |
 | V3.3 文件操作 | `smart_ui_import_awl`、`smart_ui_export_awl`、`smart_ui_save_as` |
 | 离线分析 | `smart_probe`、`smart_list_projects`、`smart_awl_analyze`、`smart_check_stl` |
+| V3.3 离线核对 | `smart_check_bindings`、`smart_check_table_readback`、`smart_diagnose_text` |
 | V2 工程解析 | `smart_analyze`、`smart_symbols`、`smart_function_blocks`、`smart_compare` |
 | PLC 通信 | `smart_plc_info`、`smart_plc_read`、`smart_plc_write` |
 | 仅 V3.2 原生引擎 | `smart_deploy`、`smart_validate_project`、`smart_overview`、`smart_export_all`、`smart_export_blocks`、`smart_set_symbols`、`smart_run_workflow`、`smart_import_blocks`、`smart_compile_and_export` |
@@ -218,6 +239,8 @@ Network 1
 
 ```powershell
 python tests/test_v33.py        # 版本检查、文件保护和界面操作
+python tests/test_bindings.py   # 全局变量读回与符号跟踪
+python -m unittest discover -s tests -p test_localisation.py # 原生 CSV 读回与代码页诊断
 python tests/test_stlcheck.py   # 网络结构 / SMART 不支持的助记符
 python tests/test_enginelog.py  # 引擎日志判据
 python tests/test_persist.py    # 落盘校验 + 第4关往返判据
