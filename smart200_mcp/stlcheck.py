@@ -47,7 +47,7 @@ def parse_networks(text):
     for line in text.split("\n"):
         m = re.match(r"Network\s+(\d+)", line.strip())
         if m:
-            cur = {"n": int(m.group(1)), "comment": None, "ops": []}
+            cur = {"n": int(m.group(1)), "comment": None, "ops": [], "instructions": []}
             nets.append(cur)
             continue
         if cur is None:
@@ -59,6 +59,7 @@ def parse_networks(text):
             continue
         if line.startswith("\t") and s:
             cur["ops"].append(s.split()[0])
+            cur["instructions"].append(s.partition("//")[0].strip().upper())
     return nets
 
 
@@ -92,6 +93,23 @@ _NOT_IN_SMART = {
 }
 
 
+def _modbus_rung(lines):
+    """V3.3 LAD stores EN and Mode/First separately, then reloads EN."""
+    if len(lines) != 6:
+        return False
+    load_en, save_en, load_pin, save_pin, restore_en, call = lines
+    if not all(re.fullmatch(r"LD\s+\S+", x) for x in (load_en, load_pin)):
+        return False
+    if not (re.fullmatch(r"=\s+L1008\.0", save_en)
+            and re.fullmatch(r"=\s+L1023\.7", save_pin)
+            and re.fullmatch(r"LD\s+L1008\.0", restore_en)):
+        return False
+    fields = [x.strip() for x in call.split(",")]
+    return (len(fields) == {"CALL MBUS_CTRL": 8, "CALL MBUS_MSG": 9}.get(
+                " ".join(fields[0].split()))
+            and fields[1] == "L1023.7" and all(fields))
+
+
 def check_network(net):
     """检查单个网络。返回 (是否有效, 原因)。
 
@@ -116,6 +134,13 @@ def check_network(net):
         if all(o in _STANDALONE for o in ops):
             return True, "独立指令段"
         return False, f"缺少 LD 起始（ops={ops[:4]}）"
+
+    lines = net.get("instructions", [])
+    if _modbus_rung(lines):
+        return True, "Modbus RTU LAD"
+    if (ops == ["LD", "=", "LD", "CALL"]
+            and lines and re.match(r"CALL\s+MBUS_(CTRL|MSG)\s*,", lines[-1])):
+        return False, "核对 Modbus 调用前的 EN 和 Mode/First 暂存及 EN 恢复，参照同版本 LAD 导出，不要直接拆分程序段。"
 
     rungs = 0
     depth = 0          # LPS 分支深度

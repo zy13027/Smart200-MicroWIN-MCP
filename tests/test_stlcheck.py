@@ -79,6 +79,22 @@ good_cases = {
 for name, body in good_cases.items():
     check("正确放行 " + name, stlcheck.check(wrap(body))["valid"])
 
+# V3.3 Modbus RTU Master v2.2, offline LAD readback.
+for block, en, pin, args in (
+    ("MBUS_CTRL", "SM0.0", "SM0.0", "19200, 2, 0, 100, V700.0, VB701"),
+    ("MBUS_MSG", "V700.2", "V700.3", "VB705, 0, VD706, VW710, &VB712, V700.4, VB702"),
+):
+    call = f"CALL {block}, L1023.7, {args}"
+    rung = net("LD " + en, "= L1008.0", "LD " + pin, "= L1023.7", "LD L1008.0", call)
+    check(block, stlcheck.check(wrap(rung))["valid"])
+    old = net("LD " + pin, "= L1023.7", "LD " + en, call)
+    result = stlcheck.check(wrap(old))
+    check(block + " missing EN", not result["valid"] and "Mode/First" in result["invalid"][0]["reason"])
+    for broken in (rung.replace("LD L1008.0", "LD SM0.0"),
+                   rung.replace(", L1023.7", ", L1023.6"),
+                   rung.replace(block, "OTHER"), rung + "\tLD I0.0\n\t= Q0.1\n"):
+        check(block + " malformed", not stlcheck.check(wrap(broken))["valid"])
+
 print("")
 print("全部通过" if not fails else str(len(fails)) + " 项失败: " + str(fails))
 sys.exit(1 if fails else 0)

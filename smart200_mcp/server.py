@@ -6,6 +6,7 @@
   UI 自动化     读项目树、编译、导入导出 AWL 和工程另存为
 """
 
+import csv
 import glob
 import os
 import shutil
@@ -13,6 +14,7 @@ import tempfile
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from . import container, online, project, ui, ui_files, awl, engine, paths, stlcheck, autoflow
 
@@ -49,6 +51,34 @@ def smart_doctor() -> dict:
 
 
 # ---------- 离线工程解析 ----------
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
+def smart_diagnose_text(expected_text: str | None = None,
+                        displayed_text: str | None = None) -> dict:
+    """读取 Windows 当前用户和系统的代码页。可选传入原文及 Micro/WIN 显示的文字，
+    比较 GBK 按 Windows-1252 解码和问号替换的结果。仅诊断，不读取 LAD 的实际代码页，
+    不修改 Windows 设置、工程或 PLC。
+    """
+    from .text_encoding import diagnose
+    try:
+        return diagnose(expected_text, displayed_text)
+    except (OSError, ValueError) as exc:
+        raise ToolError(str(exc)) from exc
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
+def smart_check_table_readback(expected_path: str, readback_path: str,
+                               compare_comments: bool = True) -> dict:
+    """比较两份 V3.3 原生 I/O 或系统变量 CSV，核对变量名、数据类型、地址和注释。
+    在重新打开工程后导出读回文件。需要忽略注释差异时可传 compare_comments=False，
+    但仍列出包含问号或替代字符的可疑字段。仅比较文件，不验证工程编译或 PLC 状态。
+    """
+    from .table_readback import compare
+    try:
+        return compare(expected_path, readback_path, compare_comments)
+    except (OSError, ValueError, csv.Error) as exc:
+        raise ToolError(str(exc)) from exc
+
 
 @mcp.tool()
 def smart_probe(path: str) -> dict:
@@ -251,6 +281,18 @@ def smart_check_stl(awl_path: str) -> dict:
     另：软件的编译 ret=0 **不代表没有无效程序段** —— 无效网络被排除在编译之外。
     """
     return stlcheck.check_file(awl_path)
+
+
+@mcp.tool()
+def smart_check_bindings(table_paths: list[str], readback_paths: list[str] | None = None,
+                         trace_path: str | None = None) -> dict:
+    """离线核对英文 V3.3 已绑定全局变量 CSV，可合并多个分类表。
+    readback_paths 为可选的重新导出表，对比名称、类型、初始值、保持、绑定和地址。
+    trace_path 为可选的符号跟踪 XML，核对索引、符号、地址及已知类型。
+    仅检查文件，不能证明状态表已导入、地址无重叠或现场数据有效。
+    """
+    from .bindings import check
+    return check(table_paths, readback_paths, trace_path)
 
 
 @mcp.tool()
