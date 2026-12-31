@@ -16,9 +16,9 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from . import container, online, project, ui, ui_files, awl, engine, paths, stlcheck, autoflow
+from . import __version__, container, online, project, ui, ui_files, awl, engine, paths, stlcheck, autoflow
 
-mcp = MCPServer("smart200", version="0.3.0")
+mcp = MCPServer("smart200", version=__version__)
 
 
 @mcp.tool()

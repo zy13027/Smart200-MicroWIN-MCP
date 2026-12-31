@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "smart200-mcp"
+dynamic = ["version", "dependencies"]
+description = "MCP server for Siemens S7-200 SMART project analysis and Micro/WIN SMART automation"
+readme = "README.md"
+requires-python = ">=3.11"
+classifiers = ["Operating System :: Microsoft :: Windows"]
+
+[project.urls]
+Repository = "https://github.com/zy13027/Smart200-MicroWIN-MCP"
+Releases = "https://github.com/zy13027/Smart200-MicroWIN-MCP/releases"
+
+[project.scripts]
+smart200-mcp = "smart200_mcp.server:main"
+
+[tool.setuptools]
+packages = ["smart200_mcp"]
+
+[tool.setuptools.dynamic]
+version = {attr = "smart200_mcp.__version__"}
+dependencies = {file = ["requirements.txt"]}
